@@ -3,33 +3,28 @@
    Состояние n: -1 закрыта (обложка), 0 форзац, 1…LAST-1 развороты, LAST форзац, LAST+1 закрыта (задняя сторона).
    Приложение зовёт Reader.open(книга, {slot, page}) и Reader.close(), файлы книги отдаёт через Reader.source(путь). */
 window.Reader = (() => {
-/* ---------- полёт: книга снимается с полки, ложится на стол, раскрывается и потом встаёт обратно ----------
-   Всё, что захочется поменять в этих движениях, собрано в двух таблицах. Дорожка: точки [секунда, значение], между ними плавно.
-   way   путь: 0 место на полке, 1 место на столе
-   lift  на сколько книга приподнята к читателю (единица 100 мм)
-   rise  на сколько выше прямой дороги (доля половины экрана), минус: дугой вниз
-   spin  поворот вокруг вертикали, радианы: плюс показывает корешок, минус обрез страниц
-   nod   верхний край к читателю, радианы: так книгу тянут с полки за верх
-   ajar  приоткрытая обложка в полёте, доля полного оборота
-   table насколько виден стол */
+/* ---------- полёт: книга выходит с полки к читателю, раскрывается, потом закрывается и падает на своё место ----------
+   Открывается и закрывается, как в The Reading Hour, встаёт на полку, как в Paper.
+   Всё, что захочется поменять, собрано в двух таблицах. Дорожка: точки [секунда от касания, значение], между ними плавно.
+   way    путь: 0 место на полке, 1 место на столе. У HOME последняя точка нарочно за концом полёта: книга приходит на полном ходу
+   cover  обложка: 0 закрыта, 1 раскрыта
+   table  насколько виден стол
+   lift   на сколько книга приподнята к читателю (единица 100 мм)
+   Есть и другие дорожки, сейчас они не нужны: rise выше прямой дороги, spin поворот вокруг вертикали, nod верхний край к читателю.
+   at     когда звать полку: bar показать кнопки, leave вернуть комнату, soon положить тень на место книги */
 const TAKE = {
-  way:   [[0, 0], [.08, 0], [.86, 1]],
-  lift:  [[0, 0], [.20, .50], [.50, .64], [.90, 0]],
-  rise:  [[0, 0], [.12, 0], [.50, -.07], [.86, 0]],
-  spin:  [[0, 0], [.08, 0], [.42, .44], [.86, 0]],
-  nod:   [[0, 0], [.17, .20], [.50, .04], [.86, 0]],
-  ajar:  [[0, 0], [.20, .028], [.50, .045], [.68, .075]],
-  table: [[0, 0], [.22, 0], [.62, 1]],
-  open: .66, gap: .30, bar: .60, len: .90       // когда раскрывать обложку; через сколько за ней пойдут листы; когда показать кнопки; всего
+  way:   [[0, 0], [.02, 0], [.44, 1]],
+  cover: [[0, 0], [.33, 0], [.40, .27], [.46, .61], [.52, .825], [.60, .96], [.72, 1]],
+  table: [[0, 0], [.06, 0], [.36, 1]],
+  lift:  [[0, 0], [.02, 0], [.22, .40], [.46, 0]],
+  open: .36, gap: .05, len: .74, at: { bar: .52 }     // когда раскрываться; через сколько за обложкой пойдут листы до закладки; всего
 };
 const HOME = {
-  way:   [[0, 1], [.06, 1], [.64, 0]],
-  lift:  [[0, 0], [.28, .60], [.56, .30], [.72, 0]],
-  rise:  [[0, 0], [.26, -.08], [.62, 0]],
-  spin:  [[0, 0], [.30, .40], [.62, 0]],
-  nod:   [[0, 0], [.36, .02], [.56, .15], [.72, 0]],
-  table: [[0, 1], [.08, 1], [.42, 0]],
-  from: .42, soon: .40, len: .72                 // с какой открытости обложки взлетать; когда предупредить полку; всего
+  cover: [[0, 1], [.04, 1], [.20, 0]],
+  way:   [[0, 1], [.16, 1], [.26, .963], [.34, .784], [.40, .488], [.46, 0], [.52, -.728]],
+  table: [[0, 1], [.14, 1], [.32, 0]],
+  lift:  [[0, 0], [.08, 0], [.24, .30], [.46, 0]],
+  len: .46, at: { leave: .15, soon: .27 }
 };
 const $ = id => document.getElementById(id), { PI, sin, cos, atan, atan2, abs, min, max, exp, sqrt, hypot, floor, round } = Math;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v, mix = (a, b, t) => a + (b - a) * t;
@@ -261,19 +256,20 @@ let shots;
 function frameShots() {
   const cs = (x0, x1, h) => [x0, x1].flatMap(x => [-BH / 2, BH / 2].flatMap(y => [[x, y, 0], [x, y, h]])), tall = view.h > view.w * 1.05;
   const o = fit(cs(-G1 - BW, G1 + BW, topZ(round(N / 2))), tall ? .36 : .24, 0, 0), f = fit(cs(G, G + BW, T), tall ? .52 : .50, -.085, XC, tall ? .80 : .92), b = fit(cs(-G - BW, -G, T), tall ? .52 : .50, .07, -XC, tall ? .80 : .92);
-  VP = camera(o.tilt, o.d, o.ox, o.oy); cam.yaw = 0; shots = { o, f, b, top: onTable(view.w / 2, 0, 0)[1], low: onTable(view.w / 2, view.h, 0)[1] };
+  VP = camera(o.tilt, o.d, o.ox, o.oy); cam.yaw = 0; shots = { o, f, b, t: { ...o, xc: XC }, top: onTable(view.w / 2, 0, 0)[1], low: onTable(view.w / 2, view.h, 0)[1] };
 }
 const ez = t => t * t * t * (t * (6 * t - 15) + 10);
 function aim(t) {
-  const f = 1 - ez(clamp(front.p * 1.08, 0, 1)), b = ez(clamp(back.p * 1.08 - .04, 0, 1)), o = shots.o, q = f > 0 ? shots.f : shots.b, k = f || b;
-  let lift = 0; for (const L of leaf) lift = max(lift, 4 * L.p * (1 - L.p)); for (const L of [front, back]) lift = max(lift, 3.2 * L.p * (1 - L.p));
-  for (const m of ['tilt', 'd', 'ox', 'oy', 'yaw', 'xc']) cam[m] = mix(o[m], q[m], k);
-  cam.d *= 1 + .085 * lift; cam.tilt -= .075 * lift * (1 - k);
+  const f = 1 - ez(clamp(front.p * 1.08, 0, 1)), b = ez(clamp(back.p * 1.08 - .04, 0, 1)), n = max(1, f + b), o = shots.o;
+  const fly = !flight ? 0 : flight.k === TAKE ? 1 : sm(0, .16, flight.t), k = (f + b) / n * (1 - fly);     // в полёте закрытая книга смотрит прямо на читателя и того же размера, что раскрытая
+  let lift = 0; for (const L of leaf) lift = max(lift, 4 * L.p * (1 - L.p)); if (flight?.k === HOME) lift *= .2; for (const L of [front, back]) lift = max(lift, (flight ? .6 : 3.2) * L.p * (1 - L.p));
+  for (const m of ['tilt', 'd', 'ox', 'oy', 'yaw', 'xc']) cam[m] = o[m] + (f * (mix(shots.f[m], shots.t[m], fly) - o[m]) + b * (shots.b[m] - o[m])) / n;
+  cam.d *= 1 + .085 * lift; cam.tilt -= .075 * lift * (1 - (f + b) / n);
   if (k && !calm) { cam.yaw += k * .020 * sin(t * .55); cam.tilt += k * .018 * sin(t * .41 + 1); }
-  cam.yaw += swing.x * k; cam.tilt = clamp(cam.tilt + swing.y, -.1, 1.15);
+  cam.yaw += swing.x * k; cam.tilt = clamp(cam.tilt + swing.y * (1 - fly), -.1, 1.15);
   let up = 0, spin = 0, nod = 0;
   if (flight) {                                 // между полкой и столом: обложка сначала точно там, где стояла книга
-    const v = m => track(flight.k[m], flight.t), w = v('way'); cam.d = 1 / mix(1 / pose0.d, 1 / cam.d, w);
+    const v = m => flight.k[m] ? track(flight.k[m], flight.t) : 0, w = v('way'); cam.d = 1 / mix(1 / pose0.d, 1 / cam.d, w);
     for (const m of ['tilt', 'ox', 'oy', 'yaw', 'xc']) cam[m] = mix(pose0[m], cam[m], w); cam.oy += v('rise'); up = v('lift'); spin = v('spin'); nod = v('nod');
   }
   cam.up = up; VP = camera(cam.tilt, cam.d, cam.ox, cam.oy, view.z, view.x, view.y); eye = [0, -cam.d * sin(cam.tilt), cam.d * cos(cam.tilt)];
@@ -382,28 +378,25 @@ function move(o, dt) {
   }
   if (o.wait > 0) { o.wait -= dt; return; }
   if (o.p === o.to) return;
-  const d = o.to ? 1 : -1, stiff = o === front || o === back, K = stiff ? going || o.self ? 58 : 15 : o.fast ? 62 : 27, C = 2 * sqrt(K) * .86; o.t += dt;
+  const d = o.to ? 1 : -1, stiff = o === front || o === back, K = stiff ? going || o.self ? 58 : 15 : o.self ? 110 : o.fast ? 62 : 27, C = 2 * sqrt(K) * .86; o.t += dt;
   const q = d > 0 ? o.p : 1 - o.p;
-  o.v += (K * (o.to - o.p) * min(1, .10 + o.t / (o.self ? .26 : stiff ? .55 : .34)) - C * o.v) * dt; o.p += o.v * dt;
+  o.v += (K * (o.to - o.p) * min(1, .10 + o.t / (o.self ? .12 : stiff ? .55 : .34)) - C * o.v) * dt; o.p += o.v * dt;
   o.b += (lead(q, d) - o.b) * (1 - exp(-dt / .09)); o.tw += (d * .24 * (1 - q) - o.tw) * (1 - exp(-dt / .12));
   if (o.p >= 1 && d > 0 || o.p <= 0 && d < 0 || abs(o.to - o.p) < .0012 && abs(o.v) < .02) { o.p = o.to; o.v = o.b = o.tw = 0; o.t = 0; }
 }
 function step(dt, t) {
+  if (flight) {                                 // обложку ведёт таблица, листы за ней идут на своих пружинах
+    const f = flight, K = f.k; f.t = min(f.t + dt, K.len); if (K.open && !f.open && f.t >= K.open) { f.open = true; go(aimAt || 0, 'self'); }
+    const c = track(K.cover, f.t); front.p = K === TAKE ? max(front.p, c) : min(front.p, c); front.v = 0;
+    for (const m in K.at) if (!f[m] && f.t >= K.at[m]) { f[m] = true; tell(m); }
+  }
   const n = max(1, Math.ceil(dt * 125)), h = dt / n;
   for (let i = 0; i < n; i++) {
-    for (const o of all) move(o, h);
+    for (const o of all) if (!flight || o !== front) move(o, h);
     // листы не обгоняют друг друга, крышка раньше листов
     let lim = clamp(front.p * 1.5 - .5, 0, 1); for (const l of leaf) { if (l.p > lim && !l.drag) { l.p = lim; l.v = min(l.v, 1); } lim = l.p >= 1 ? 1 : max(0, l.p - .09 * 4 * l.p * (1 - l.p) - .002); }
     if (back.p > 0 && !back.drag) back.p = min(back.p, clamp(leaf[N - 1].p * 1.5 - .5, 0, 1));
     let low = back.p > 0 ? clamp(back.p * 1.5, 0, 1) : 0; if (low > 0 && leaf[N - 1].p < low && !leaf[N - 1].drag) leaf[N - 1].p = low;
-  }
-  if (going && !flight && front.to === 0 && front.p < HOME.from && leaf.every(l => l.p === 0)) { pose0 = shelfPose(api.slot()); flight = { k: HOME, t: 0 }; }
-  if (flight) {
-    const f = flight; f.t = min(f.t + dt, f.k.len);
-    if (f.k.ajar && !f.done) { front.p = track(f.k.ajar, f.t); front.v = 0; }
-    if (f.k.open && !f.done && f.t >= f.k.open) { f.done = true; go(aimAt || 0, 'self'); }
-    if (f.k.bar && !f.bar && f.t >= f.k.bar) { f.bar = true; tell('bar'); }
-    if (f.k.soon && !f.done && f.t >= f.k.soon) { f.done = true; tell('soon'); }
   }
   const tgt = -1 + front.p + leaf.reduce((a, l) => a + l.p, 0) + back.p, k = 1 - exp(-dt / .55);
   air = abs(tgt - air) < .002 ? tgt : air + (tgt - air) * k; skyNow = sky(air);
@@ -418,8 +411,8 @@ function frame(ms) {
   raf = 0; if (!live || !ready) return; const dt = last ? clamp((ms - last) / 1000, .001, .05) : .016, s = step(dt, ms / 1000);
   const full = s.turn || s.soft || s.fly || going || dirty, any = full || s.sea || s.idle;
   if (full || ms - shown > 30) { draw(ms / 1000); shown = ms; dirty = false; }
-  if (flight && !flight.seen) { flight.seen = true; tell(flight.k === TAKE ? 'took' : 'leave'); }
-  if (flight && flight.t >= flight.k.len) { const home = flight.k === HOME; flight = null; dirty = true; if (home) return gone(); tell('landed'); fill(); }
+  if (flight?.k === TAKE && !flight.seen) { flight.seen = true; tell('took'); }
+  if (flight && flight.t >= flight.k.len) { const home = flight.k === HOME; flight = null; dirty = true; if (home) return gone(); front.p = front.to; tell('landed'); fill(); }
   if (s.turn && last) { slow = ms - last > 28 ? slow + 1 : max(0, slow - .5); if (slow > 14 && dpr > 1.3) { dpr = max(1.25, dpr * .8); slow = 0; size(); } }
   last = any ? ms : 0; ui(s.turn); if (any && live && !document.hidden) raf = requestAnimationFrame(frame);
 }
@@ -430,7 +423,7 @@ function size() {
   const w = cv.clientWidth || innerWidth, h = cv.clientHeight || innerHeight, st = getComputedStyle($('safe')), px = k => parseFloat(st[k]) || 0;
   view.w = w; view.h = h; cv.width = round(w * dpr); cv.height = round(h * dpr);
   const bar = $('bar').getBoundingClientRect(), m = clamp(min(w, h) * .016, 6, 14);
-  view.pad = [px('paddingTop') + m, px('paddingRight') + m, h - bar.top + 4, px('paddingLeft') + m]; frameShots(); if (flight) pose0 = shelfPose(api.slot()); dirty = true; kick();
+  view.pad = [px('paddingTop') + m, px('paddingRight') + m, h - bar.top + 4, px('paddingLeft') + m]; frameShots(); if (flight) pose0 = shelfPose(api.slot(flight.k === HOME)); dirty = true; kick();
 }
 
 /* ---------- картинки ---------- */
@@ -480,17 +473,17 @@ async function open(b, page = -1, instant) {     // page > 0: раскрытьс
 function close() {                               // закрыть книгу и отправить её на место
   if (!live || going || flight) return; if (!gl || root.classList.contains('plain')) return gone(); drop(true); zoom(1); tell('closing');
   if (calm) { still(-1); return gone(); }
-  going = true; aimAt = null; go(-1, 'self'); last = 0; kick();
+  going = true; aimAt = null; go(-1, 'self'); pose0 = shelfPose(api.slot(true)); flight = { k: HOME, t: front.p ? 0 : HOME.at.leave }; last = 0; kick();     // уже закрыта: сразу летим
 }
 function gone() { live = going = false; if (raf) cancelAnimationFrame(raf); raf = 0; if (wake.lock?.release) wake.lock.release().catch(() => { }); wake.lock = 0; if (gl) aimAt = 0; root.classList.remove('on', 'plain'); tell('home'); }
 
 /* ---------- листание ---------- */
 function go(n, by) {
   n = clamp(n, -1, LAST + 1); if (n === cur) return; const up = n > cur, ch = all.filter(o => (n > o.k ? 1 : 0) !== o.to), many = ch.length; if (!up) ch.reverse();
-  const gap = going ? min(.05, .30 / many) : many > 4 ? min(.085, 1.1 / many) : .14, hard = by === 'self' ? TAKE.gap : .55; let w = 0;
-  for (const o of ch) { o.to = n > o.k ? 1 : 0; o.hint = 0; o.t = 0; o.fast = many > 2 || going; o.self = by === 'self'; if (!o.drag) o.wait = w; w += o === front && up || o === back && !up ? going ? .1 : hard : gap; }
+  const self = by === 'self', gap = going ? 0 : self ? min(.03, .2 / many) : many > 4 ? min(.085, 1.1 / many) : .14, hard = going ? 0 : self ? TAKE.gap : .55; let w = 0;
+  for (const o of ch) { o.to = n > o.k ? 1 : 0; o.hint = 0; o.t = 0; o.fast = many > 2 || going; o.self = self; if (!o.drag) o.wait = w; w += o === front && up || o === back && !up ? hard : gap; }
   if (cur >= 0) opened = true; cur = n; aimAt = null; lastTouch = performance.now(); if (by !== 'drag' && view.z > 1.01) zoom(1);
-  if (many) rustle(ch[0], many); page_(); fill(); dirty = true; kick();
+  if (many) going ? rustle(front, 1) : rustle(ch[0], self ? min(many, 3) : many); page_(); fill(); dirty = true; kick();
 }
 const next = d => { const n = cur + d; if (flight || going) return; if (n < -1 || n > LAST + 1) close(); else go(n); };
 function zoom(z, px = view.w / 2, py = view.h / 2) {

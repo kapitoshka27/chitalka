@@ -15,12 +15,10 @@ button,input{font:inherit;color:inherit}
 #room::-webkit-scrollbar{display:none}
 #room.away{visibility:hidden}
 #wall{position:relative;width:100%;overflow:hidden;opacity:0;transition:opacity .7s}
-/* пока книга летит, комната отступает и темнеет */
 .lit #wall{opacity:1}
-#set{inset:0;transition:transform .55s cubic-bezier(.3,.6,.3,1)}
-#room.far #set{transform:scale(.955)}
-#room::after{content:"";position:fixed;inset:0;pointer-events:none;background:#100d2c;opacity:0;transition:opacity .5s}
-#room.far::after{opacity:.52}
+/* книга выходит к читателю, вся комната уходит вглубь и гаснет; возвращается раньше книги */
+#set{inset:0;transition:transform .24s cubic-bezier(.33,1,.68,1),opacity .18s cubic-bezier(.45,0,.55,1)}
+#room.far #set{transform:scale(.645);opacity:0;transition:transform .36s cubic-bezier(.32,0,.67,0),opacity .28s cubic-bezier(.45,0,.55,1) .06s}
 #wall>*,#set>*{position:absolute}
 #wall img{display:block;width:100%;height:100%;pointer-events:none;-webkit-user-drag:none}
 .board{pointer-events:none}
@@ -53,16 +51,15 @@ button,input{font:inherit;color:inherit}
 .book.up .body{transition:none;transform:var(--up)}
 .book.up .shade{transform:translate(1.5%,1.6%) scale(1.02);opacity:.8}
 .book.up .foot{opacity:.35}
-.book.out .body{visibility:hidden}
-.book.out .shade{opacity:0;transform:translate(3%,5%) scale(1.06)}
-.book.out .foot{opacity:0}
-.book.soon .shade{opacity:.8;transform:translate(1.5%,1.6%) scale(1.02);transition:opacity .34s,transform .34s}
-.book.soon .foot{opacity:.35;transition:opacity .34s}
+.book.out .body{opacity:0;transition:none;will-change:transform,opacity}
+.book.out .shade{opacity:0;transform:translate(3%,5%) scale(1.06);transition:opacity .1s,transform .1s}
+.book.out .foot{opacity:0;transition:opacity .1s}
 @keyframes hover{50%{transform:translateY(-3.4%) scale(1.018)}}
 .book.slow .body{animation:hover 1.3s ease-in-out infinite}
 @keyframes nudge{20%,60%{transform:rotate(-1.6deg)}40%,80%{transform:rotate(1.6deg)}}
 .book.no .body{animation:nudge .5s}
-:focus-visible{outline:3px solid var(--lamp);outline-offset:6px;border-radius:8px}
+:focus-visible{outline:none}
+.keys :focus-visible{outline:3px solid var(--lamp);outline-offset:6px;border-radius:8px}
 
 /* краб-мобиль: ниточки нарисованы кодом, качается целиком */
 #mobile{transform-origin:50% 0;border:0;padding:0;background:none;cursor:pointer}
@@ -75,7 +72,7 @@ button,input{font:inherit;color:inherit}
 #mobile .crab+.crab{animation-duration:6.100s;animation-delay:-2.200s}
 
 /* ---------- книга на столе ---------- */
-#reader{position:fixed;inset:0;visibility:hidden;opacity:0;pointer-events:none;color:var(--fg);--fg:#2B2140;--pad:rgb(255 246 226/.74);--line:rgb(43 33 64/.42);font-weight:600;font-size:16px;line-height:1.3;transition:opacity .14s,visibility 0s .14s}
+#reader{position:fixed;inset:0;visibility:hidden;opacity:0;pointer-events:none;color:var(--fg);--fg:#2B2140;--pad:rgb(255 246 226/.74);--line:rgb(43 33 64/.42);font-weight:600;font-size:16px;line-height:1.3;transition:opacity 0s .034s,visibility 0s .034s}
 #reader.on{visibility:visible;opacity:1;pointer-events:auto;transition:none}
 #reader.night{--fg:#FFF3DC;--pad:rgb(38 38 84/.62);--line:rgb(255 243 220/.55)}
 #reader canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:0}
@@ -84,8 +81,8 @@ button,input{font:inherit;color:inherit}
 #bar button{pointer-events:auto;flex:none;width:46px;height:46px;border:0;border-radius:50%;padding:0;background:var(--pad);color:var(--fg);display:grid;place-items:center;cursor:pointer;transition:background .8s,color .8s,opacity .3s,transform .15s}
 #reader:not(.ready) #bar *{pointer-events:none}
 #bar button:active{transform:scale(.92)}
-#bar button:focus-visible,#pos:focus-visible+#walker{outline:3px solid #2E6FB0;outline-offset:3px;border-radius:50%}
-.night #bar button:focus-visible{outline-color:#F5C463}
+.keys #bar button:focus-visible,.keys #pos:focus-visible+#walker{outline:3px solid #2E6FB0;outline-offset:3px;border-radius:50%}
+.keys .night #bar button:focus-visible{outline-color:#F5C463}
 #bar svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.3;stroke-linecap:round;stroke-linejoin:round}
 #shelfward{margin-right:auto}
 #sound[aria-pressed=false] .on,#sound[aria-pressed=true] .off,#full[aria-pressed=true] .in,#full:not([aria-pressed=true]) .out{display:none}

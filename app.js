@@ -96,7 +96,19 @@ function arrange() {
 }
 
 /* ---------- книги на полке ---------- */
-const LIFT = { y: -.022, k: 1.018 };             // приподнятая поза: из неё книга улетает и в неё возвращается, потом опускается на доску
+const LIFT = { y: -.022, k: 1.018 };             // приподнятая поза: отклик на касание, из неё книга улетает
+/* книга встаёт на полку, как в Paper: удар о стену, один отскок. Размер вокруг середины книги, миллисекунды от удара */
+const HIT = { k: .93, hold: 34, up: 1.055, rise: 150, rest: 390 }, SM = 'cubic-bezier(.45,0,.55,1)', OUT = 'cubic-bezier(.33,1,.68,1)';
+const shadow = v => `translate(${(v - .12) * 13}%,${(v - .12) * 15}%) scale(${1 + .05 * (v - .12)})`;     // тень на стене: чем дальше книга, тем больше сдвиг
+/* движение книги, тени и пятна на доске; t: через сколько удар, high: падает сверху, а не прилетает со стола */
+function land(e, t, high) {
+  const q = c => e.querySelector(c), bh = e.offsetHeight, pose = (k, y = 0, a = 0) => `translateY(${((k - 1) * bh / 2 + y).toFixed(1)}px) rotate(${a}deg) scale(${k})`, all = t + HIT.rest, go = (n, k) => n.animate(k.map(([at, v, easing]) => ({ ...v, offset: at / all, easing })), { duration: all, fill: 'backwards' });
+  const down = high ? [[0, { opacity: 0, transform: pose(1.62, -room.clientHeight * .95, -3) }], [t - 121, { opacity: 0, transform: pose(1.62, -room.clientHeight * .95, -3) }], [t - 120, { opacity: 1, transform: pose(1.62, -room.clientHeight * .95, -3) }]] : [];
+  go(q('.body'), [...down, [t, { opacity: 1, transform: pose(HIT.k) }], [t + HIT.hold, { opacity: 1, transform: pose(HIT.k) }, OUT], [t + HIT.rise, { opacity: 1, transform: pose(HIT.up) }, SM], [all, { opacity: 1, transform: pose(1) }]]);
+  const came = high ? [[0, { opacity: 0, transform: shadow(2.3) }], [t - 190, { opacity: 0, transform: shadow(2.3) }, SM], [t - 90, { opacity: .6, transform: shadow(1.3) }, SM]] : [];
+  go(q('.shade'), [...came, [t, { opacity: 1, transform: shadow(.02) }, OUT], [t + HIT.rise, { opacity: .8, transform: shadow(.55) }, SM], [all, { opacity: 1, transform: shadow(.12) }]]);
+  go(q('.foot'), [...(high ? [[0, { opacity: 0 }], [t - 10, { opacity: 0 }]] : []), [t, { opacity: 1 }, SM], [t + 190, { opacity: .35 }, SM], [all, { opacity: 1 }]]);
+}
 function card(b, i) {
   const e = el('button', 'book', '<span class="shade"></span><span class="foot"></span><span class="body"><span class="mark"></span><img alt=""><span class="mist"><i></i></span></span>'); e.type = 'button'; e.setAttribute('aria-label', `Открыть книгу «${b.name}»`);
   file(b.dir + b.coverFront).then(x => { e.querySelector('img').src = URL.createObjectURL(x); }, () => { }); e.style.setProperty('--up', `translateY(${LIFT.y * 100}%) scale(${LIFT.k})`);
@@ -106,12 +118,12 @@ function card(b, i) {
 const marks = memo.get('marks') || {}, saved = b => { const p = marks[b.id]; return p > 0 && p < b.pages.length - 1 ? p : -1; };
 const ribbons = () => cards.forEach(c => c.el.classList.toggle('kept', saved(c.b) > 0));
 const prepare = b => { forget(b); return Reader.prepare(b, saved(b)); };
-function slot() {                                // где на экране стоит (точнее, висит над доской) книга, которую читаем
-  const s = spots[now.i], h = s.h * LIFT.k, w = s.w * LIFT.k; return { left: s.x + s.w / 2 - w / 2, top: s.y - room.scrollTop + s.h * (1 + LIFT.y) - h, width: w, height: h };
+function slot(home) {                            // где на экране книга, которую читаем: откуда улетает (приподнята) или куда ударит, когда вернётся
+  const s = spots[now.i], k = home ? HIT.k : LIFT.k, h = s.h * k, w = s.w * k; return { left: s.x + s.w / 2 - w / 2, top: s.y - room.scrollTop + (home ? s.h / 2 - h / 2 : s.h * (1 + LIFT.y) - h), width: w, height: h };
 }
 let now = null, busy = false;
 async function take(c) {
-  if (busy) return; busy = true; now = c; Reader.wake(); const e = c.el; e.classList.remove('press', 'soon'); e.classList.add('up'); hush();
+  if (busy) return; busy = true; now = c; Reader.wake(); const e = c.el; for (const a of e.getAnimations({ subtree: true })) a.cancel(); e.classList.remove('press'); e.classList.add('up'); hush();
   try {
     const wait = setTimeout(() => e.classList.add('slow'), 500); await prepare(c.b); clearTimeout(wait); e.classList.remove('slow'); noise('take');
     if (!await Reader.open(c.b, saved(c.b))) throw Error('другая книга');
@@ -129,12 +141,13 @@ Object.assign(Reader, { slot }); Object.assign(Reader.on, {
   },
   closing() { $('reader').classList.remove('ready'); room.classList.remove('away'); show(now); tab.set(null); },
   leave() { room.classList.remove('far'); },
-  soon() { now.el.classList.add('soon'); part(now.i); },
-  home() {
-    const e = now.el, i = now.i; room.classList.remove('away', 'far'); $('reader').classList.remove('ready'); tab.set(null); e.classList.remove('out', 'soon'); busy = false; now = null; if (calm) { ribbons(); return prepare(cards[i].b); }
-    e.classList.add('up'); void e.offsetWidth; e.classList.remove('up'); const up = getComputedStyle(e).getPropertyValue('--up'), body = e.querySelector('.body');
-    body.animate([{ transform: up }, { transform: 'none', offset: .42, easing: 'cubic-bezier(.3,0,.7,1)' }, { transform: `translateY(-.55%) scale(1.002)`, offset: .66 }, { transform: 'none' }], { duration: 330, easing: 'cubic-bezier(.5,0,.9,.6)' });
-    setTimeout(() => { noise('put'); hop(i); }, 128); setTimeout(ribbons, 420); setTimeout(() => busy || prepare(cards[i].b).catch(() => { }), 500); e.focus({ preventScroll: true });
+  soon() {                                       // тень ложится на место раньше книги и показывает, куда она встанет
+    if (!calm) now.el.querySelector('.shade').animate([{ opacity: 0, transform: shadow(2.1), easing: SM }, { opacity: .7, transform: shadow(1.2), offset: .5, easing: SM }, { opacity: 1, transform: shadow(.02) }], { duration: 190, fill: 'forwards', id: 'soon' });
+  },
+  home() {                                       // удар: со следующего кадра книгу показывает полка
+    const e = now.el, i = now.i; room.classList.remove('away', 'far'); $('reader').classList.remove('ready'); tab.set(null); e.classList.remove('out', 'up'); busy = false; now = null; if (calm) { ribbons(); return prepare(cards[i].b); }
+    for (const a of e.querySelector('.shade').getAnimations()) a.cancel(); land(e, 0); noise('put'); hop(i);
+    setTimeout(ribbons, HIT.rest); setTimeout(() => busy || prepare(cards[i].b).catch(() => { }), 500); e.focus({ preventScroll: true });
   }
 });
 function show(c) { const s = spots[c.i], y = room.scrollTop, h = room.clientHeight; if (s.y - 20 < y || s.y + s.h + 40 > y + h) room.scrollTop = s.y + s.h / 2 - h / 2; }
@@ -143,7 +156,6 @@ function near(i) {                               // кто ещё стоит н�
   const s = spots[i], line = s.y + s.h, at = e => ['left', 'top', 'width', 'height'].map(k => parseFloat(e.style[k])), out = [];
   for (const e of [...cards.filter(c => c.i !== i).map(c => c.el), ...TOYS.map(t => things[t])]) { if (e.style.display === 'none') continue; const [x, y, w, h] = at(e); if (Math.abs(y + h - line) < 3) out.push([e, x > s.x ? x - s.x - s.w : x + w - s.x]); } return out;
 }
-function part(i) { for (const [e, d] of near(i)) { const m = Math.sign(d) * 7 / (1 + Math.abs(d) / 90); e.animate([{ transform: 'none' }, { transform: `translateX(${m}px)`, offset: .34, easing: 'linear' }, { transform: `translateX(${m}px)`, offset: .66 }, { transform: 'none' }], { duration: 640, easing: 'cubic-bezier(.3,.7,.3,1)' }); } }   // соседи расступаются
 function hop(i) { for (const [e, d] of near(i)) (e.querySelector('.body') || e.querySelector('img')).animate([{ transform: 'none' }, { transform: `translateY(${-3.2 / (1 + Math.abs(d) / 300)}px)`, offset: .4 }, { transform: 'none' }], { duration: 190, delay: Math.abs(d) * .12, easing: 'cubic-bezier(.3,.6,.4,1)' }); }   // доска вздрогнула
 
 /* ---------- игрушки ---------- */
@@ -179,10 +191,13 @@ function hush() { note.hidden = true; }
 
 /* ---------- запуск ---------- */
 async function shelf(list) {                     // показать полку с такими книгами
-  const old = cards; books = list; cards = list.map((b, i) => { const c = old.find(c => c.b.id === b.id); return c ? Object.assign(c, { b, i }) : card(b, i); }); old.filter(c => !cards.includes(c)).forEach(c => c.el.remove()); ribbons(); arrange();
-  if (!calm) cards.filter(c => !old.includes(c)).slice(0, 12).forEach((c, n) => { const t = old.length ? 200 : 380 + n * 110; c.el.animate([{ opacity: 0, transform: 'translateY(-26px)' }, { opacity: 1, transform: 'none', offset: .5, easing: 'cubic-bezier(.3,0,.7,1)' }, { transform: 'translateY(-3px)', offset: .72, easing: 'cubic-bezier(.3,0,.7,1)' }, { opacity: 1, transform: 'none' }], { duration: 520, delay: t, easing: 'cubic-bezier(.5,0,.9,.7)', fill: 'backwards' }); });   // книги встают по одной
+  const old = cards, at = e => ['left', 'top'].map(k => parseFloat(e.style[k])), was = old.length && !calm ? [...set.children].filter(e => e.style.display !== 'none').map(e => [e, at(e)]) : [];
+  books = list; cards = list.map((b, i) => { const c = old.find(c => c.b.id === b.id); return c ? Object.assign(c, { b, i }) : card(b, i); }); old.filter(c => !cards.includes(c)).forEach(c => c.el.remove()); ribbons(); arrange(); if (calm) return;
+  for (const [e, [x, y]] of was) { const [x1, y1] = at(e); if (e.isConnected && e.style.display !== 'none' && hypot(x - x1, y - y1) > 1) e.animate([{ transform: `translate(${x - x1}px,${y - y1}px)` }, { transform: 'none' }], { duration: 230, easing: SM }); }     // соседи расступаются
+  cards.filter(c => !old.includes(c)).slice(0, 12).forEach((c, n) => { land(c.el, (old.length ? 390 : 650) + n * 110, true); if (old.length) setTimeout(() => { noise('put'); hop(c.i); }, 390 + n * 110); });     // книги падают на полку по одной
 }
 let sizeT = 0; new ResizeObserver(() => { if (cards.length) { arrange(); clearTimeout(sizeT); sizeT = setTimeout(arrange, 120); } }).observe(room);
+for (const k of ['keydown', 'pointerdown']) addEventListener(k, () => html.classList.toggle('keys', k === 'keydown'), true);     // рамка вокруг выбранного видна только с клавиатурой
 document.addEventListener('gesturestart', e => e.preventDefault()); document.addEventListener('contextmenu', e => { if (e.target.tagName !== 'INPUT') e.preventDefault(); });
 async function boot() {
   html.classList.toggle('dark', !!memo.get('dark')); const shelfFile = await window.Home.enter(); names = shelfFile.names || null; await furnish(); await shelf(shelfFile.books); html.classList.add('lit');

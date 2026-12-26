@@ -38,10 +38,11 @@ async function read(text) {                      // -> { books, names }
   }
 }
 async function enter() {
-  let text = await kept(); if (!text) { text = await fresh(); await keep(text); } seen = text; const list = await read(text); files = list.names || {}; return list;
+  let text = await kept(), list = null; if (text) try { list = await read(text); } catch (e) { console.warn(e); }     // прежний список не прочитался: его файлов на сайте уже нет, берём свежий
+  if (!list) { text = await fresh(); await keep(text); list = await read(text); } seen = text; files = list.names || {}; return list;
 }
 async function look() {                          // появились ли новые книги
-  try { const t = await fresh(9000); if (t === seen) return; const list = await read(t); if (window.Reader.live) return; seen = t; await keep(t); files = list.names || {}; S().names = list.names; await S().shelf(list.books); fetchAll(); } catch (e) { console.warn(e); }
+  try { const t = await fresh(9000); if (t === seen) return; const list = await read(t); if (window.Reader.live) return; seen = t; await keep(t); files = list.names || {}; S().names = list.names; await S().shelf(list.books); await fetchAll(); S().warm(); } catch (e) { console.warn(e); }
 }
 
 /* скачать все книги целиком: потом интернет не нужен */
@@ -51,11 +52,13 @@ async function fetchAll() {
   try {
     for (; ;) {
       const have = new Set((await c.keys()).map(r => r.url)), url = n => new URL(n, location.href).href, all = [...Object.values(files), [catalog]], gone = [...have].filter(u => /\/x\/[^/]+$/.test(u) && !all.some(([n]) => url(n) === u)); let lost = false;
+      const part = test => Object.entries(files).filter(([p]) => test(p)).map(([, v]) => v), todo = l => l.filter(([n]) => !have.has(url(n))), sum = l => l.reduce((a, v) => a + v[1], 0);
+      const load = async (left, step) => { const one = async () => { for (let v; v = left.shift();) try { await S().raw(v[0]); step?.(v[1]); } catch { lost = true; } }; await Promise.all([one(), one(), one()]); };
       for (const s of S().cards) {
-        const mine = Object.entries(files).filter(([p]) => p.startsWith(s.b.dir)).map(([, v]) => v), left = mine.filter(([n]) => !have.has(url(n))), total = mine.reduce((a, v) => a + v[1], 0); let got = total - left.reduce((a, v) => a + v[1], 0);
-        const show = () => { s.el.style.setProperty('--q', got / total); s.el.classList.toggle('wait', got < total); }; show();
-        const one = async () => { for (let v; v = left.shift();) { try { await S().raw(v[0]); got += v[1]; } catch { lost = true; } show(); } }; await Promise.all([one(), one(), one()]);
+        const mine = part(p => p.startsWith(s.b.dir)), left = todo(mine), total = sum(mine); let got = total - sum(left);
+        const show = n => { got += n; s.el.style.setProperty('--q', got / total); s.el.classList.toggle('wait', got < total); }; show(0); await load(left, show);
       }
+      await load(todo(part(p => p.startsWith('room/'))));     // комната и общий стол: он нужен книгам без своего
       for (const u of gone) await c.delete(u); if (!lost) break; await Promise.race([nap(wait), new Promise(r => addEventListener('online', r, { once: true }))]); wait = Math.min(wait * 2, 120000);
     }
   } catch (e) { console.warn(e); } finally { busy = false; }

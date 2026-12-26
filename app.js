@@ -109,10 +109,14 @@ function land(e, t, high) {
   go(q('.shade'), [...came, [t, { opacity: 1, transform: shadow(.02) }, OUT], [t + HIT.rise, { opacity: .8, transform: shadow(.55) }, SM], [all, { opacity: 1, transform: shadow(.12) }]]);
   go(q('.foot'), [...(high ? [[0, { opacity: 0 }], [t - 10, { opacity: 0 }]] : []), [t, { opacity: 1 }, SM], [t + 190, { opacity: .35 }, SM], [all, { opacity: 1 }]]);
 }
+function front(c) {                              // картинка обложки; книгу поправили, значит берём новую
+  const p = c.b.dir + c.b.coverFront, v = names ? names[p][0] : p, i = c.el.querySelector('img'); if (c.front === v) return; c.front = v;
+  file(p).then(x => { const was = i.src; i.src = URL.createObjectURL(x); if (was) URL.revokeObjectURL(was); }, () => { c.front = ''; });
+}
 function card(b, i) {
   const e = el('button', 'book', '<span class="shade"></span><span class="foot"></span><span class="body"><span class="mark"></span><img alt=""><span class="mist"><i></i></span></span>'); e.type = 'button'; e.setAttribute('aria-label', `Открыть книгу «${b.name}»`);
-  file(b.dir + b.coverFront).then(x => { e.querySelector('img').src = URL.createObjectURL(x); }, () => { }); e.style.setProperty('--up', `translateY(${LIFT.y * 100}%) scale(${LIFT.k})`);
-  const c = { el: e, b, i }; e.addEventListener('pointerdown', () => { if (busy) return; e.classList.add('press'); prepare(b); }); for (const k of ['pointerup', 'pointercancel', 'pointerleave']) e.addEventListener(k, () => e.classList.remove('press'));
+  e.style.setProperty('--up', `translateY(${LIFT.y * 100}%) scale(${LIFT.k})`);
+  const c = { el: e, b, i }; front(c); e.addEventListener('pointerdown', () => { if (busy) return; e.classList.add('press'); prepare(c.b); }); for (const k of ['pointerup', 'pointercancel', 'pointerleave']) e.addEventListener(k, () => e.classList.remove('press'));
   e.onclick = () => take(c); set.append(e); return c;
 }
 const marks = memo.get('marks') || {}, saved = b => { const p = marks[b.id]; return p > 0 && p < b.pages.length - 1 ? p : -1; };
@@ -192,20 +196,21 @@ function hush() { note.hidden = true; }
 /* ---------- запуск ---------- */
 async function shelf(list) {                     // показать полку с такими книгами
   const old = cards, at = e => ['left', 'top'].map(k => parseFloat(e.style[k])), was = old.length && !calm ? [...set.children].filter(e => e.style.display !== 'none').map(e => [e, at(e)]) : [];
-  books = list; cards = list.map((b, i) => { const c = old.find(c => c.b.id === b.id); return c ? Object.assign(c, { b, i }) : card(b, i); }); old.filter(c => !cards.includes(c)).forEach(c => c.el.remove()); ribbons(); arrange(); if (calm) return;
+  books = list; cards = list.map((b, i) => { const c = old.find(c => c.b.id === b.id); if (!c) return card(b, i); front(Object.assign(c, { b, i })); return c; }); old.filter(c => !cards.includes(c)).forEach(c => c.el.remove()); ribbons(); arrange(); if (calm) return;
   for (const [e, [x, y]] of was) { const [x1, y1] = at(e); if (e.isConnected && e.style.display !== 'none' && hypot(x - x1, y - y1) > 1) e.animate([{ transform: `translate(${x - x1}px,${y - y1}px)` }, { transform: 'none' }], { duration: 230, easing: SM }); }     // соседи расступаются
   cards.filter(c => !old.includes(c)).slice(0, 12).forEach((c, n) => { land(c.el, (old.length ? 390 : 650) + n * 110, true); if (old.length) setTimeout(() => { noise('put'); hop(c.i); }, 390 + n * 110); });     // книги падают на полку по одной
 }
 let sizeT = 0; new ResizeObserver(() => { if (cards.length) { arrange(); clearTimeout(sizeT); sizeT = setTimeout(arrange, 120); } }).observe(room);
 for (const k of ['keydown', 'pointerdown']) addEventListener(k, () => html.classList.toggle('keys', k === 'keydown'), true);     // рамка вокруг выбранного видна только с клавиатурой
 document.addEventListener('gesturestart', e => e.preventDefault()); document.addEventListener('contextmenu', e => { if (e.target.tagName !== 'INPUT') e.preventDefault(); });
+const warm = () => { const c = cards.find(c => c.b.id === memo.get('last')) || cards[0]; if (c && !busy) prepare(c.b).catch(() => { }); };      // книгу, которую читали последней, вложить в движок заранее
 async function boot() {
   html.classList.toggle('dark', !!memo.get('dark')); const shelfFile = await window.Home.enter(); names = shelfFile.names || null; await furnish(); await shelf(shelfFile.books); html.classList.add('lit');
   const back = tab.get(), c = back && cards.find(c => c.b.id === back.id);
-  if (c) { busy = true; now = c; await Reader.open(c.b, back.page, true); } else { const last = cards.find(c => c.b.id === memo.get('last')) || cards[0]; if (last) setTimeout(() => busy || prepare(last.b).catch(() => { }), calm ? 0 : 1100); }
+  if (c) { busy = true; now = c; await Reader.open(c.b, back.page, true); } else setTimeout(warm, calm ? 0 : 1100);
   window.Home.after?.();
 }
 window.Home ||= { enter: async () => (await fetch('shelf.json')).json() };
-window.Shelf = { shelf, raw, box, say, get cards() { return cards; }, set names(n) { names = n; }, set key(k) { key = k; }, unseal };
+window.Shelf = { shelf, warm, raw, box, say, get cards() { return cards; }, set names(n) { for (const p of held.keys()) if (names?.[p]?.[0] !== n?.[p]?.[0]) held.delete(p); names = n; }, set key(k) { key = k; }, unseal };
 boot().catch(e => { console.error(e); say('Полка не открылась. Проверьте интернет и попробуйте ещё раз.', 'Ещё раз', () => location.reload(), true); });
 })();

@@ -109,12 +109,13 @@ function land(e, t, high) {
   go(q('.shade'), [...came, [t, { opacity: 1, transform: shadow(.02) }, OUT], [t + HIT.rise, { opacity: .8, transform: shadow(.55) }, SM], [all, { opacity: 1, transform: shadow(.12) }]]);
   go(q('.foot'), [...(high ? [[0, { opacity: 0 }], [t - 10, { opacity: 0 }]] : []), [t, { opacity: 1 }, SM], [t + 190, { opacity: .35 }, SM], [all, { opacity: 1 }]]);
 }
-function front(c) {                              // картинка обложки; книгу поправили, значит берём новую
+function front(c) {                              // название и картинка обложки; книгу поправили, значит берём новые
+  c.el.setAttribute('aria-label', `Открыть книгу «${c.b.name}»`);
   const p = c.b.dir + c.b.coverFront, v = names ? names[p][0] : p, i = c.el.querySelector('img'); if (c.front === v) return; c.front = v;
   file(p).then(x => { const was = i.src; i.src = URL.createObjectURL(x); if (was) URL.revokeObjectURL(was); }, () => { c.front = ''; });
 }
 function card(b, i) {
-  const e = el('button', 'book', '<span class="shade"></span><span class="foot"></span><span class="body"><span class="mark"></span><img alt=""><span class="mist"><i></i></span></span>'); e.type = 'button'; e.setAttribute('aria-label', `Открыть книгу «${b.name}»`);
+  const e = el('button', 'book', '<span class="shade"></span><span class="foot"></span><span class="body"><span class="mark"></span><img alt=""><span class="mist"><i></i></span></span>'); e.type = 'button';
   e.style.setProperty('--up', `translateY(${LIFT.y * 100}%) scale(${LIFT.k})`);
   const c = { el: e, b, i }; front(c); e.addEventListener('pointerdown', () => { if (busy) return; e.classList.add('press'); prepare(c.b); }); for (const k of ['pointerup', 'pointercancel', 'pointerleave']) e.addEventListener(k, () => e.classList.remove('press'));
   e.onclick = () => take(c); set.append(e); return c;
